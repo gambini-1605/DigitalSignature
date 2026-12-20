@@ -36,10 +36,10 @@
             this.txtFechaCreacion = new System.Windows.Forms.TextBox();
             this.lblFechaCreacionTitulo = new System.Windows.Forms.Label();
             this.btnCopiar = new System.Windows.Forms.Button();
+            this.btnDiagnostico = new System.Windows.Forms.Button();
             this.txtRequestId = new System.Windows.Forms.TextBox();
             this.lblRequestIdTitulo = new System.Windows.Forms.Label();
             this.groupMecanismo = new System.Windows.Forms.GroupBox();
-            this.btnConfigurarCertificado = new System.Windows.Forms.Button();
             this.rbArchivoPfx = new System.Windows.Forms.RadioButton();
             this.rbTokenUSB = new System.Windows.Forms.RadioButton();
             this.groupDocumentos = new System.Windows.Forms.GroupBox();
@@ -51,7 +51,6 @@
             this.colStatus = new System.Windows.Forms.DataGridViewTextBoxColumn();
             this.colFullPath = new System.Windows.Forms.DataGridViewTextBoxColumn();
             this.colSignedFullPath = new System.Windows.Forms.DataGridViewTextBoxColumn();
-            this.btnOpcionesExtra = new System.Windows.Forms.Button();
             this.btnActualizar = new System.Windows.Forms.Button();
             this.btnIniciarFirma = new System.Windows.Forms.Button();
             this.groupLog = new System.Windows.Forms.GroupBox();
@@ -114,6 +113,7 @@
             this.txtEstadoSolicitud.ReadOnly = true;
             this.txtEstadoSolicitud.Size = new System.Drawing.Size(145, 23);
             this.txtEstadoSolicitud.TabIndex = 6;
+            this.txtEstadoSolicitud.TabStop = false;
             this.txtEstadoSolicitud.TextAlign = System.Windows.Forms.HorizontalAlignment.Center;
             // 
             // lblEstadoSolicitudTitulo
@@ -135,6 +135,7 @@
             this.txtFechaCreacion.ReadOnly = true;
             this.txtFechaCreacion.Size = new System.Drawing.Size(219, 22);
             this.txtFechaCreacion.TabIndex = 4;
+            this.txtFechaCreacion.TabStop = false;
             // 
             // lblFechaCreacionTitulo
             // 
@@ -155,6 +156,7 @@
             this.btnCopiar.TabIndex = 2;
             this.btnCopiar.Text = "📋";
             this.btnCopiar.UseVisualStyleBackColor = true;
+            this.btnCopiar.Click += new System.EventHandler(this.btnCopiar_Click);
             // 
             // txtRequestId
             // 
@@ -165,6 +167,7 @@
             this.txtRequestId.ReadOnly = true;
             this.txtRequestId.Size = new System.Drawing.Size(399, 22);
             this.txtRequestId.TabIndex = 1;
+            this.txtRequestId.TabStop = false;
             // 
             // lblRequestIdTitulo
             // 
@@ -178,7 +181,8 @@
             // 
             // groupMecanismo
             // 
-            this.groupMecanismo.Controls.Add(this.btnConfigurarCertificado);
+            this.groupMecanismo.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right)));
+            this.groupMecanismo.Controls.Add(this.btnDiagnostico);
             this.groupMecanismo.Controls.Add(this.rbArchivoPfx);
             this.groupMecanismo.Controls.Add(this.rbTokenUSB);
             this.groupMecanismo.Location = new System.Drawing.Point(787, 84);
@@ -190,15 +194,16 @@
             this.groupMecanismo.TabStop = false;
             this.groupMecanismo.Text = "Mecanismo de firma digital";
             // 
-            // btnConfigurarCertificado
+            // btnDiagnostico
             // 
-            this.btnConfigurarCertificado.Location = new System.Drawing.Point(287, 74);
-            this.btnConfigurarCertificado.Margin = new System.Windows.Forms.Padding(4);
-            this.btnConfigurarCertificado.Name = "btnConfigurarCertificado";
-            this.btnConfigurarCertificado.Size = new System.Drawing.Size(147, 31);
-            this.btnConfigurarCertificado.TabIndex = 3;
-            this.btnConfigurarCertificado.Text = "⚙ Configurar";
-            this.btnConfigurarCertificado.UseVisualStyleBackColor = true;
+            this.btnDiagnostico.Location = new System.Drawing.Point(287, 74);
+            this.btnDiagnostico.Margin = new System.Windows.Forms.Padding(4);
+            this.btnDiagnostico.Name = "btnDiagnostico";
+            this.btnDiagnostico.Size = new System.Drawing.Size(147, 31);
+            this.btnDiagnostico.TabIndex = 2;
+            this.btnDiagnostico.Text = "&Diagnóstico...";
+            this.btnDiagnostico.UseVisualStyleBackColor = true;
+            this.btnDiagnostico.Click += new System.EventHandler(this.btnDiagnostico_Click);
             // 
             // rbArchivoPfx
             // 
@@ -208,7 +213,7 @@
             this.rbArchivoPfx.Name = "rbArchivoPfx";
             this.rbArchivoPfx.Size = new System.Drawing.Size(181, 20);
             this.rbArchivoPfx.TabIndex = 1;
-            this.rbArchivoPfx.Text = "Archivo PFX + contraseña";
+            this.rbArchivoPfx.Text = "&Archivo PFX + contraseña";
             this.rbArchivoPfx.UseVisualStyleBackColor = true;
             // 
             // rbTokenUSB
@@ -221,13 +226,15 @@
             this.rbTokenUSB.Size = new System.Drawing.Size(177, 20);
             this.rbTokenUSB.TabIndex = 0;
             this.rbTokenUSB.TabStop = true;
-            this.rbTokenUSB.Text = "Certificado en token USB";
+            this.rbTokenUSB.Text = "Certificado en &token USB";
             this.rbTokenUSB.UseVisualStyleBackColor = true;
             // 
             // groupDocumentos
             // 
+            this.groupDocumentos.Anchor = ((System.Windows.Forms.AnchorStyles)((((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom) 
+            | System.Windows.Forms.AnchorStyles.Left) 
+            | System.Windows.Forms.AnchorStyles.Right)));
             this.groupDocumentos.Controls.Add(this.dgvDocumentos);
-            this.groupDocumentos.Controls.Add(this.btnOpcionesExtra);
             this.groupDocumentos.Controls.Add(this.btnActualizar);
             this.groupDocumentos.Controls.Add(this.btnIniciarFirma);
             this.groupDocumentos.Location = new System.Drawing.Point(21, 215);
@@ -243,6 +250,9 @@
             // 
             this.dgvDocumentos.AllowUserToAddRows = false;
             this.dgvDocumentos.AllowUserToDeleteRows = false;
+            this.dgvDocumentos.Anchor = ((System.Windows.Forms.AnchorStyles)((((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom) 
+            | System.Windows.Forms.AnchorStyles.Left) 
+            | System.Windows.Forms.AnchorStyles.Right)));
             this.dgvDocumentos.AutoSizeColumnsMode = System.Windows.Forms.DataGridViewAutoSizeColumnsMode.Fill;
             this.dgvDocumentos.BackgroundColor = System.Drawing.SystemColors.Window;
             this.dgvDocumentos.ColumnHeadersHeightSizeMode = System.Windows.Forms.DataGridViewColumnHeadersHeightSizeMode.AutoSize;
@@ -261,7 +271,7 @@
             this.dgvDocumentos.RowHeadersWidth = 51;
             this.dgvDocumentos.SelectionMode = System.Windows.Forms.DataGridViewSelectionMode.FullRowSelect;
             this.dgvDocumentos.Size = new System.Drawing.Size(1172, 197);
-            this.dgvDocumentos.TabIndex = 3;
+            this.dgvDocumentos.TabIndex = 0;
             this.dgvDocumentos.ColumnHeaderMouseClick += new System.Windows.Forms.DataGridViewCellMouseEventHandler(this.dgvDocumentos_ColumnHeaderMouseClick);
             // 
             // colSeleccion
@@ -318,42 +328,36 @@
             this.colSignedFullPath.Name = "colSignedFullPath";
             this.colSignedFullPath.Visible = false;
             // 
-            // btnOpcionesExtra
-            // 
-            this.btnOpcionesExtra.Location = new System.Drawing.Point(1156, 23);
-            this.btnOpcionesExtra.Margin = new System.Windows.Forms.Padding(4);
-            this.btnOpcionesExtra.Name = "btnOpcionesExtra";
-            this.btnOpcionesExtra.Size = new System.Drawing.Size(40, 37);
-            this.btnOpcionesExtra.TabIndex = 2;
-            this.btnOpcionesExtra.Text = "...";
-            this.btnOpcionesExtra.UseVisualStyleBackColor = true;
-            // 
             // btnActualizar
             // 
-            this.btnActualizar.Location = new System.Drawing.Point(1035, 23);
+            this.btnActualizar.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right)));
+            this.btnActualizar.Location = new System.Drawing.Point(1083, 23);
             this.btnActualizar.Margin = new System.Windows.Forms.Padding(4);
             this.btnActualizar.Name = "btnActualizar";
             this.btnActualizar.Size = new System.Drawing.Size(113, 37);
-            this.btnActualizar.TabIndex = 1;
-            this.btnActualizar.Text = "🔄 Actualizar";
+            this.btnActualizar.TabIndex = 2;
+            this.btnActualizar.Text = "🔄 Act&ualizar";
             this.btnActualizar.UseVisualStyleBackColor = true;
             this.btnActualizar.Click += new System.EventHandler(this.btnActualizar_Click);
             // 
             // btnIniciarFirma
             // 
+            this.btnIniciarFirma.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right)));
             this.btnIniciarFirma.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(0)))), ((int)(((byte)(120)))), ((int)(((byte)(215)))));
             this.btnIniciarFirma.ForeColor = System.Drawing.Color.White;
-            this.btnIniciarFirma.Location = new System.Drawing.Point(893, 23);
+            this.btnIniciarFirma.Location = new System.Drawing.Point(941, 23);
             this.btnIniciarFirma.Margin = new System.Windows.Forms.Padding(4);
             this.btnIniciarFirma.Name = "btnIniciarFirma";
             this.btnIniciarFirma.Size = new System.Drawing.Size(133, 37);
-            this.btnIniciarFirma.TabIndex = 0;
-            this.btnIniciarFirma.Text = "▶  Iniciar firma";
+            this.btnIniciarFirma.TabIndex = 1;
+            this.btnIniciarFirma.Text = "▶  &Iniciar firma";
             this.btnIniciarFirma.UseVisualStyleBackColor = false;
             this.btnIniciarFirma.Click += new System.EventHandler(this.btnIniciarFirma_Click);
             // 
             // groupLog
             // 
+            this.groupLog.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Left) 
+            | System.Windows.Forms.AnchorStyles.Right)));
             this.groupLog.Controls.Add(this.txtLogProceso);
             this.groupLog.Location = new System.Drawing.Point(21, 507);
             this.groupLog.Margin = new System.Windows.Forms.Padding(4);
@@ -366,6 +370,9 @@
             // 
             // txtLogProceso
             // 
+            this.txtLogProceso.Anchor = ((System.Windows.Forms.AnchorStyles)((((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom) 
+            | System.Windows.Forms.AnchorStyles.Left) 
+            | System.Windows.Forms.AnchorStyles.Right)));
             this.txtLogProceso.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(245)))), ((int)(((byte)(245)))), ((int)(((byte)(245)))));
             this.txtLogProceso.Font = new System.Drawing.Font("Consolas", 8.25F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
             this.txtLogProceso.Location = new System.Drawing.Point(24, 25);
@@ -376,6 +383,7 @@
             this.txtLogProceso.ScrollBars = System.Windows.Forms.ScrollBars.Vertical;
             this.txtLogProceso.Size = new System.Drawing.Size(1171, 128);
             this.txtLogProceso.TabIndex = 0;
+            this.txtLogProceso.TabStop = false;
             // 
             // FrmDigitalSignature
             // 
@@ -391,7 +399,7 @@
             this.Margin = new System.Windows.Forms.Padding(4);
             this.Name = "FrmDigitalSignature";
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
-            this.Text = "Documentos para firmar";
+            this.Text = "Signature Agent - DigitalSoft 1.0";
             this.Load += new System.EventHandler(this.FrmDigitalSignature_Load);
             this.groupSolicitud.ResumeLayout(false);
             this.groupSolicitud.PerformLayout();
@@ -414,6 +422,7 @@
         private System.Windows.Forms.TextBox txtRequestId;
         private System.Windows.Forms.Label lblRequestIdTitulo;
         private System.Windows.Forms.Button btnCopiar;
+        private System.Windows.Forms.Button btnDiagnostico;
         private System.Windows.Forms.TextBox txtFechaCreacion;
         private System.Windows.Forms.Label lblFechaCreacionTitulo;
         private System.Windows.Forms.TextBox txtEstadoSolicitud;
@@ -421,10 +430,8 @@
         private System.Windows.Forms.GroupBox groupMecanismo;
         private System.Windows.Forms.RadioButton rbArchivoPfx;
         private System.Windows.Forms.RadioButton rbTokenUSB;
-        private System.Windows.Forms.Button btnConfigurarCertificado;
         private System.Windows.Forms.GroupBox groupDocumentos;
         private System.Windows.Forms.DataGridView dgvDocumentos;
-        private System.Windows.Forms.Button btnOpcionesExtra;
         private System.Windows.Forms.Button btnActualizar;
         private System.Windows.Forms.Button btnIniciarFirma;
         private System.Windows.Forms.GroupBox groupLog;

@@ -10,10 +10,12 @@ namespace DigitalSignatureAPI.Controller
     public class SignatureController : ControllerBase
     {
         private readonly ApplicationDbContext _context;
+        private readonly ILogger<SignatureController> _logger;
 
-        public SignatureController(ApplicationDbContext context)
+        public SignatureController(ApplicationDbContext context, ILogger<SignatureController> logger)
         {
             _context = context;
+            _logger = logger;
         }
 
         [HttpPost("documents")]
@@ -22,6 +24,7 @@ namespace DigitalSignatureAPI.Controller
             // Validamos que el request no sea nulo
             if (request == null || request.DocumentIds == null)
             {
+                _logger.LogWarning("POST documents: solicitud con formato inválido.");
                 return BadRequest("El formato del request es inválido.");
             }
 
@@ -32,6 +35,7 @@ namespace DigitalSignatureAPI.Controller
 
             if (signatureRequest == null)
             {
+                _logger.LogWarning("POST documents: no existe la solicitud {RequestId}.", request.RequestId);
                 return NotFound($"No se encontró la solicitud con el RequestId: {request.RequestId}");
             }
 
@@ -55,19 +59,34 @@ namespace DigitalSignatureAPI.Controller
                     }).ToList()
             };
 
+            _logger.LogInformation(
+                "POST documents: solicitud {RequestId}, estado {Status}, documentos pedidos {Pedidos}, devueltos {Devueltos}.",
+                signatureRequest.RequestId, signatureRequest.Status, request.DocumentIds.Count, response.Documents.Count);
+
             return Ok(response);
         }
 
         [HttpPut("document/{tocId}")]
         public async Task<IActionResult> UpdateSignatureDocument(int tocId, [FromBody] UpdateSignatureDocumentDto dto)
         {
-            // Buscar el registro por su Id (identificador principal de la tabla)
-            var document = await _context.SignatureRequestDocuments.FirstOrDefaultAsync(d => d.TocId == tocId);
+            // Un mismo documento puede estar en varias solicitudes (RequestId + TocId es único).
+            // Si el cliente envía el RequestId se actualiza la fila de esa solicitud; si no lo envía
+            // (cliente anterior) se actualiza la fila más reciente de ese documento.
+            var consulta = _context.SignatureRequestDocuments.Where(d => d.TocId == tocId);
+
+            if (dto != null && dto.RequestId.HasValue && dto.RequestId.Value != Guid.Empty)
+                consulta = consulta.Where(d => d.RequestId == dto.RequestId.Value);
+
+            var document = await consulta.OrderByDescending(d => d.Id).FirstOrDefaultAsync();
 
             if (document == null)
             {
+                _logger.LogWarning("PUT document/{TocId}: no se encontró la fila (RequestId recibido: {RequestId}).",
+                    tocId, dto?.RequestId);
                 return NotFound(new { message = "El documento con el ID especificado no existe." });
             }
+
+            var estadoAnterior = document.Status;
 
             // Actualizar únicamente los campos requeridos
             //document.SignedFileName = dto.SignedFileName;
@@ -86,8 +105,15 @@ namespace DigitalSignatureAPI.Controller
             }
             catch (DbUpdateException ex)
             {
+                _logger.LogError(ex, "PUT document/{TocId}: error al guardar (solicitud {RequestId}, estado recibido {Status}).",
+                    tocId, document.RequestId, dto.Status);
                 return StatusCode(500, new { message = "Error al actualizar la base de datos.", error = ex.Message });
             }
+
+            _logger.LogInformation(
+                "PUT document/{TocId}: solicitud {RequestId}, fila {Id}, estado {EstadoAnterior} -> {Status}, código de error {ErrorCode}, RequestId enviado por el cliente: {ConRequestId}.",
+                tocId, document.RequestId, document.Id, estadoAnterior, document.Status, document.ErrorCode ?? "ninguno",
+                dto.RequestId.HasValue && dto.RequestId.Value != Guid.Empty ? "sí" : "no");
 
             return Ok(new { message = "Documento actualizado exitosamente.", data = document });
         }

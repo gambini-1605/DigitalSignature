@@ -29,6 +29,8 @@ namespace DigitalSignature
     public partial class FrmDigitalSignature : Form
     {
         #region Variables
+        /// <summary>Nombre de la aplicación: título de las ventanas y de los mensajes.</summary>
+        internal const string TituloApp = "Signature Agent - DigitalSoft";
         private static readonly Logger logger = LogManager.GetCurrentClassLogger();
         private static readonly HttpClient client = new HttpClient();
         private string ApiUrl = ConfigurationManager.AppSettings["ApiUrl"] ?? "https://localhost:7010/api/signature/status";
@@ -36,6 +38,10 @@ namespace DigitalSignature
         private List<int> _documentIds;
         private bool _cabeceraMarcada;
         private bool _actualizandoChecks;
+        private bool _cancelarLote;
+        private bool _firmando;
+        private Button btnCancelarLote;
+        private string _huellaCertificadoArchivo = "no disponible";
 
         private Panel pnlLoader;
         private Label lblLoader;
@@ -57,6 +63,7 @@ namespace DigitalSignature
             ConfigurarLogger();
             CrearLoader();
             CrearCheckCabecera();
+            PrepararInterfaz();
 
             _requestId = requestId;
             _documentIds = documentIds;
@@ -64,6 +71,9 @@ namespace DigitalSignature
 
         private void FrmDigitalSignature_Load(object sender, EventArgs e)
         {
+            // El foco inicial queda en el mecanismo de firma elegido
+            this.ActiveControl = rbArchivoPfx.Checked ? (Control)rbArchivoPfx : rbTokenUSB;
+
             CargarGrilla();
         }
 
@@ -76,7 +86,7 @@ namespace DigitalSignature
             else
             {
                 logger.Warn("El formulario se abrió sin un RequestId o lista de documentos válidos.");
-                MessageBox.Show("No se recibieron los parámetros necesarios para la consulta.", "Advertencia", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show("No se recibieron los parámetros necesarios para la consulta.", TituloApp, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 
@@ -117,17 +127,20 @@ namespace DigitalSignature
                     dgvDocumentos.DataSource = apiResponse.Documents;
                     dgvDocumentos.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
                     logger.Info($"Consulta exitosa. Estado: {apiResponse.Status}, Documentos recibidos: {apiResponse.Documents?.Count}");
+                    Pantalla("Consulta exitosa: " + apiResponse.Documents?.Count + " documentos recibidos; estado de la solicitud " + apiResponse.Status + ".");
                 }
                 else
                 {
                     logger.Warn($"La API devolvió un estado no exitoso: {response.StatusCode} - {response.ReasonPhrase}");
-                    MessageBox.Show($"Error al consultar API: {response.StatusCode} - {response.ReasonPhrase}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    Pantalla("La API respondió con un error: " + response.StatusCode + ".");
+                    MessageBox.Show($"Error al consultar API: {response.StatusCode} - {response.ReasonPhrase}", TituloApp, MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Ocurrió un error: {ex.Message}", "Excepción", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show($"Ocurrió un error: {ex.Message}", TituloApp, MessageBoxButtons.OK, MessageBoxIcon.Error);
                 logger.Error(ex, "Ocurrió una excepción durante la llamada a la API.");
+                Pantalla("No se pudo consultar la API: " + ex.Message);
             }
             finally
             {
@@ -150,6 +163,134 @@ namespace DigitalSignature
 
             config.AddRule(LogLevel.Info, LogLevel.Fatal, logfile);
             LogManager.Configuration = config;
+        }
+        #endregion
+
+        #region Interfaz
+        /// <summary>Agrega una línea con hora al panel «Log del proceso» (solo mensajes para el usuario: sin rutas ni datos del firmante).</summary>
+        private void Pantalla(string mensaje)
+        {
+            if (IsDisposed || txtLogProceso == null) return;
+
+            if (txtLogProceso.InvokeRequired)
+            {
+                txtLogProceso.BeginInvoke(new Action<string>(Pantalla), mensaje);
+                return;
+            }
+
+            // Se limita el tamaño para que un lote grande no haga lento el panel
+            if (txtLogProceso.TextLength > 100000)
+                txtLogProceso.Text = txtLogProceso.Text.Substring(txtLogProceso.TextLength - 50000);
+
+            txtLogProceso.AppendText(DateTime.Now.ToString("HH:mm:ss") + "  " + mensaje + Environment.NewLine);
+        }
+
+        private Label lblSeleccionados;
+        private ToolTip _toolTip;
+
+        private void PrepararInterfaz()
+        {
+            // Ventana redimensionable: en pantallas pequeñas aparecen barras de desplazamiento
+            this.AutoScroll = true;
+            this.AutoScrollMinSize = this.ClientSize;
+
+            lblSeleccionados = new Label
+            {
+                AutoSize = true,
+                Location = new Point(26, 36),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left,
+                Font = new Font("Segoe UI", 9f, FontStyle.Regular),
+                Text = "0 de 0 documentos seleccionados"
+            };
+            groupDocumentos.Controls.Add(lblSeleccionados);
+
+            _toolTip = new ToolTip();
+            _toolTip.SetToolTip(btnCopiar, "Copiar el RequestId al portapapeles");
+            _toolTip.SetToolTip(btnActualizar, "Volver a consultar los documentos de la solicitud");
+            _toolTip.SetToolTip(btnIniciarFirma, "Firmar los documentos marcados");
+
+            dgvDocumentos.CellFormatting -= dgvDocumentos_CellFormatting;
+            dgvDocumentos.CellFormatting += dgvDocumentos_CellFormatting;
+
+            ActualizarSeleccion();
+        }
+
+        /// <summary>Actualiza el contador de documentos marcados y habilita «Iniciar firma» solo si hay alguno.</summary>
+        private void ActualizarSeleccion()
+        {
+            if (IsDisposed || lblSeleccionados == null) return;
+
+            int total = 0;
+            int marcados = 0;
+
+            foreach (DataGridViewRow row in dgvDocumentos.Rows)
+            {
+                if (row.IsNewRow) continue;
+                total++;
+
+                if (Convert.ToBoolean(row.Cells[0].Value ?? false))
+                    marcados++;
+            }
+
+            lblSeleccionados.Text = marcados + " de " + total + " documentos seleccionados";
+            btnIniciarFirma.Enabled = marcados > 0 && !_firmando;
+        }
+
+        private void dgvDocumentos_CellFormatting(object sender, DataGridViewCellFormattingEventArgs e)
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex != colStatus.Index || e.Value == null) return;
+
+            string estado = e.Value.ToString().Trim().ToUpperInvariant();
+
+            if (estado == "ERROR")
+            {
+                e.CellStyle.ForeColor = Color.FromArgb(176, 0, 32);
+                e.CellStyle.Font = new Font(dgvDocumentos.Font, FontStyle.Bold);
+            }
+            else if (estado == "SIGNING" || estado == "SIGNED")
+            {
+                e.CellStyle.ForeColor = Color.FromArgb(0, 110, 0);
+                e.CellStyle.Font = new Font(dgvDocumentos.Font, FontStyle.Bold);
+            }
+        }
+
+        private void btnDiagnostico_Click(object sender, EventArgs e)
+        {
+            logger.Info("Se abrió la ventana de diagnóstico de firma.");
+
+            using (var frm = new FrmDiagnosticoFirma(this))
+            {
+                frm.ShowDialog(this);
+            }
+        }
+
+        private void btnCopiar_Click(object sender, EventArgs e)
+        {
+            if (string.IsNullOrWhiteSpace(txtRequestId.Text)) return;
+
+            try
+            {
+                Clipboard.SetText(txtRequestId.Text);
+                _toolTip.Show("RequestId copiado", btnCopiar, 0, btnCopiar.Height + 2, 1500);
+            }
+            catch (Exception ex)
+            {
+                // El portapapeles puede estar ocupado por otro programa
+                logger.Warn(ex, "No se pudo copiar el RequestId al portapapeles.");
+                MessageBox.Show("No se pudo copiar al portapapeles. Intente nuevamente.", TituloApp, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            // Esc cierra la ventana, salvo que haya una firma en curso
+            if (keyData == Keys.Escape && !_firmando && !pnlLoader.Visible)
+            {
+                this.Close();
+                return true;
+            }
+
+            return base.ProcessCmdKey(ref msg, keyData);
         }
         #endregion
 
@@ -181,8 +322,18 @@ namespace DigitalSignature
                 MarqueeAnimationSpeed = 30
             };
 
+            btnCancelarLote = new Button
+            {
+                Width = 130,
+                Height = 30,
+                Text = "Cancelar lote",
+                Visible = false
+            };
+            btnCancelarLote.Click += btnCancelarLote_Click;
+
             pnlLoader.Controls.Add(lblLoader);
             pnlLoader.Controls.Add(pbLoader);
+            pnlLoader.Controls.Add(btnCancelarLote);
             pnlLoader.Resize += delegate { CentrarLoader(); };
 
             this.Controls.Add(pnlLoader);
@@ -196,6 +347,9 @@ namespace DigitalSignature
 
             lblLoader.Location = new Point(x, y);
             pbLoader.Location = new Point(x, y + lblLoader.Height + 10);
+
+            if (btnCancelarLote != null)
+                btnCancelarLote.Location = new Point((pnlLoader.Width - btnCancelarLote.Width) / 2, y + lblLoader.Height + pbLoader.Height + 24);
         }
 
         private void MostrarLoader(bool mostrar, string mensaje = "Cargando...")
@@ -212,6 +366,259 @@ namespace DigitalSignature
 
             pnlLoader.Visible = mostrar;
             pnlLoader.Refresh();
+        }
+
+        private void IniciarProgreso(int total)
+        {
+            if (pnlLoader == null || IsDisposed) return;
+
+            pbLoader.MarqueeAnimationSpeed = 0;
+            pbLoader.Style = ProgressBarStyle.Continuous;
+            pbLoader.Minimum = 0;
+            pbLoader.Maximum = Math.Max(total, 1);
+            pbLoader.Value = 0;
+
+            btnCancelarLote.Enabled = true;
+            btnCancelarLote.Visible = true;
+
+            MostrarLoader(true, "Preparando la firma...");
+        }
+
+        private void ActualizarProgreso(int hechos, int total, TimeSpan transcurrido)
+        {
+            if (pnlLoader == null || IsDisposed) return;
+
+            pbLoader.Value = Math.Min(hechos, pbLoader.Maximum);
+            lblLoader.Text = $"Firmando {hechos + 1} de {total}  ({transcurrido:hh\\:mm\\:ss})";
+            pnlLoader.Refresh();
+        }
+
+        private void FinalizarProgreso()
+        {
+            if (pnlLoader == null || IsDisposed) return;
+
+            btnCancelarLote.Visible = false;
+            pbLoader.Style = ProgressBarStyle.Marquee;
+            pbLoader.MarqueeAnimationSpeed = 30;
+            MostrarLoader(false);
+        }
+
+        private void btnCancelarLote_Click(object sender, EventArgs e)
+        {
+            var respuesta = MessageBox.Show(
+                "¿Desea cancelar el lote?\n\nSe terminará el documento en curso y no se firmarán los restantes.",
+                TituloApp, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+
+            if (respuesta == DialogResult.Yes)
+            {
+                _cancelarLote = true;
+                btnCancelarLote.Enabled = false;
+                lblLoader.Text = "Cancelando al terminar el documento actual...";
+                logger.Info("Lote: el usuario solicitó cancelar.");
+                Pantalla("Cancelación solicitada: se detendrá al terminar el documento en curso.");
+            }
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (_firmando && e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true;
+                MessageBox.Show("Hay una firma en curso. Use «Cancelar lote» para detenerla antes de cerrar la ventana.",
+                    TituloApp, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            base.OnFormClosing(e);
+        }
+        #endregion
+
+        #region Lote de firma (progreso y cancelación)
+        private class ResultadoLote
+        {
+            public int Firmados;
+            public int ConError;
+            public int SinProcesar;
+            public bool Cancelado;
+            public string MotivoDetencion;
+            public List<string> Errores = new List<string>();
+        }
+
+        private class DocumentoDelLote
+        {
+            public string TocId;
+            public string FullPath;
+            public string SignedFullPath;
+        }
+
+        // Para proteger el token: tras esta cantidad de errores seguidos se detiene el lote.
+        private const int MaxErroresConsecutivos = 3;
+
+        /// <summary>
+        /// Firma los documentos de uno en uno, fuera del hilo de la pantalla, mostrando el avance
+        /// y permitiendo cancelar entre documentos. Un error no detiene el lote, salvo que falle
+        /// el acceso a la clave del token o se acumulen errores consecutivos.
+        /// </summary>
+        private async Task<ResultadoLote> FirmarLoteAsync(
+            string modo, List<DataGridViewRow> filas, Func<string, string, string> firmar,
+            string huella, bool detenerSiFallaLaClave)
+        {
+            // Los datos de la grilla se leen aquí, en el hilo de la pantalla.
+            var documentos = filas.Select(f => new DocumentoDelLote
+            {
+                TocId = f.Cells["id"]?.Value?.ToString() ?? string.Empty,
+                FullPath = f.Cells["colFullPath"]?.Value?.ToString() ?? string.Empty,
+                SignedFullPath = f.Cells["colSignedFullPath"]?.Value?.ToString() ?? string.Empty
+            }).ToList();
+
+            var lote = new ResultadoLote();
+            var reloj = System.Diagnostics.Stopwatch.StartNew();
+            int consecutivos = 0;
+
+            _cancelarLote = false;
+            _firmando = true;
+            IniciarProgreso(documentos.Count);
+            logger.Info($"Lote {modo}: inicio con {documentos.Count} documentos.");
+            Pantalla("Inicio del lote (" + modo + "): " + documentos.Count + " documentos.");
+
+            try
+            {
+                for (int i = 0; i < documentos.Count; i++)
+                {
+                    if (_cancelarLote)
+                    {
+                        lote.Cancelado = true;
+                        lote.SinProcesar = documentos.Count - i;
+                        break;
+                    }
+
+                    DocumentoDelLote doc = documentos[i];
+                    ActualizarProgreso(i, documentos.Count, reloj.Elapsed);
+
+                    string resultado = null;
+                    string error = null;
+                    bool falloDeClave = false;
+
+                    try
+                    {
+                        resultado = await Task.Run(() => FirmarUnDocumento(modo, doc, firmar, huella));
+
+                        if (string.IsNullOrEmpty(resultado))
+                            error = "No se encontró la clave privada en el certificado.";
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.Error(ex, $"Error al firmar el documento {doc.TocId} ({modo}).");
+                        error = ex.Message;
+                        falloDeClave = detenerSiFallaLaClave && ContieneCryptographicException(ex);
+                    }
+
+                    if (error == null)
+                    {
+                        lote.Firmados++;
+                        consecutivos = 0;
+                    }
+                    else
+                    {
+                        lote.ConError++;
+                        consecutivos++;
+                        lote.Errores.Add("Documento " + doc.TocId + ": " + error);
+                    }
+
+                    await RegistrarResultadoAsync(doc.TocId, doc.SignedFullPath, error == null ? resultado : null, error);
+
+                    Pantalla(error == null
+                        ? "Documento " + doc.TocId + ": firmado (" + (i + 1) + " de " + documentos.Count + ")."
+                        : "Documento " + doc.TocId + ": ERROR - " + error);
+
+                    if (falloDeClave)
+                    {
+                        lote.MotivoDetencion = "Se detuvo el lote: no se pudo usar la clave del token (PIN rechazado o token desconectado). " +
+                                               "Para proteger el token no se siguió intentando.";
+                        lote.SinProcesar = documentos.Count - i - 1;
+                        break;
+                    }
+
+                    if (consecutivos >= MaxErroresConsecutivos)
+                    {
+                        lote.MotivoDetencion = "Se detuvo el lote tras " + MaxErroresConsecutivos + " errores consecutivos.";
+                        lote.SinProcesar = documentos.Count - i - 1;
+                        break;
+                    }
+                }
+            }
+            finally
+            {
+                _firmando = false;
+                FinalizarProgreso();
+            }
+
+            logger.Info($"Lote {modo}: firmados {lote.Firmados}, con error {lote.ConError}, sin procesar {lote.SinProcesar}, " +
+                        $"cancelado {lote.Cancelado}, duración {reloj.Elapsed:hh\\:mm\\:ss}.");
+
+            Pantalla("Fin del lote: firmados " + lote.Firmados + ", con error " + lote.ConError + ", sin procesar " + lote.SinProcesar +
+                     (lote.Cancelado ? ", cancelado por el usuario" : "") + " (" + reloj.Elapsed.ToString("hh\\:mm\\:ss") + ").");
+            if (!string.IsNullOrEmpty(lote.MotivoDetencion))
+                Pantalla(lote.MotivoDetencion);
+
+            return lote;
+        }
+
+        private static string FirmarUnDocumento(string modo, DocumentoDelLote doc, Func<string, string, string> firmar, string huella)
+        {
+            var cronometro = System.Diagnostics.Stopwatch.StartNew();
+            logger.Info($"Firma {modo} doc {doc.TocId}: entrada {DescribirArchivo(doc.FullPath)}.");
+
+            string resultado = firmar(doc.FullPath, doc.SignedFullPath);
+
+            cronometro.Stop();
+            logger.Info($"Firma {modo} doc {doc.TocId}: salida {DescribirArchivo(doc.SignedFullPath)}; duración {cronometro.ElapsedMilliseconds} ms; huella {huella}.");
+
+            return resultado;
+        }
+
+        private static bool ContieneCryptographicException(Exception ex)
+        {
+            for (Exception actual = ex; actual != null; actual = actual.InnerException)
+            {
+                if (actual is CryptographicException)
+                    return true;
+            }
+            return false;
+        }
+
+        private void MostrarResumenLote(ResultadoLote lote, int total)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine($"Documentos firmados: {lote.Firmados} de {total}.");
+
+            if (lote.ConError > 0)
+                sb.AppendLine($"Con error: {lote.ConError}.");
+
+            if (lote.SinProcesar > 0)
+                sb.AppendLine($"Sin procesar: {lote.SinProcesar}.");
+
+            if (lote.Cancelado)
+                sb.AppendLine("El lote fue cancelado por el usuario.");
+
+            if (!string.IsNullOrEmpty(lote.MotivoDetencion))
+                sb.AppendLine(lote.MotivoDetencion);
+
+            if (lote.Errores.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine("Detalle de errores:");
+                foreach (string detalle in lote.Errores.Take(10))
+                    sb.AppendLine(" - " + detalle);
+
+                if (lote.Errores.Count > 10)
+                    sb.AppendLine($" ... y {lote.Errores.Count - 10} más (ver el log).");
+            }
+
+            bool todoCorrecto = lote.Firmados == total && lote.ConError == 0 && !lote.Cancelado;
+
+            MessageBox.Show(sb.ToString(), TituloApp, MessageBoxButtons.OK,
+                todoCorrecto ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
         }
         #endregion
 
@@ -275,7 +682,12 @@ namespace DigitalSignature
         private void dgvDocumentos_CellValueChanged(object sender, DataGridViewCellEventArgs e)
         {
             if (e.ColumnIndex == 0 && e.RowIndex >= 0)
+            {
                 SincronizarCheckCabecera();
+
+                if (!_actualizandoChecks)
+                    ActualizarSeleccion();
+            }
         }
 
         private void dgvDocumentos_DataBindingComplete(object sender, DataGridViewBindingCompleteEventArgs e)
@@ -283,6 +695,7 @@ namespace DigitalSignature
             // Al recargar la grilla, la cabecera vuelve a desmarcada
             _cabeceraMarcada = false;
             dgvDocumentos.InvalidateCell(0, -1);
+            ActualizarSeleccion();
         }
 
         private void SincronizarCheckCabecera()
@@ -320,7 +733,7 @@ namespace DigitalSignature
             {
                 if (!HayFilasSeleccionadas())
                 {
-                    MessageBox.Show("No hay filas seleccionadas.", "Advertencia", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show("No hay filas seleccionadas.", TituloApp, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
 
@@ -329,14 +742,14 @@ namespace DigitalSignature
 
                 if (rbTokenUSB.Checked)
                 {
+                    logger.Info("btnIniciarFirma_Click - Modo token USB.");
                     terminado = await ProcesarTokenUSB();
                 }
 
                 if (rbArchivoPfx.Checked)
                 {
                     logger.Info("btnIniciarFirma_Click - Modo archivo PFX.");
-                    await ProcesarFirmaDigitalConCertificadoYContrasenia();
-                    terminado = true;
+                    terminado = await ProcesarFirmaDigitalConCertificadoYContrasenia();
                 }
 
                 if (terminado)
@@ -347,18 +760,22 @@ namespace DigitalSignature
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Ocurrió un error al recorrer la grilla: {ex.Message}", "Excepción", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show($"Ocurrió un error al recorrer la grilla: {ex.Message}", TituloApp, MessageBoxButtons.OK, MessageBoxIcon.Error);
                 logger.Error(ex, "Ocurrió una excepción al procesar los documentos de la grilla en el botón Iniciar firma.");
             }
             finally
             {
                 MostrarLoader(false);
                 if (!IsDisposed)
-                    btnIniciarFirma.Enabled = true;
+                    ActualizarSeleccion();
             }
         }
 
-        private async Task ProcesarFirmaDigitalConCertificadoYContrasenia()
+        /// <summary>
+        /// Firma los documentos marcados con un archivo de certificado. Devuelve true si se firmó
+        /// al menos un documento (la ventana puede cerrarse para que DigitalSoft aplique el resultado).
+        /// </summary>
+        private async Task<bool> ProcesarFirmaDigitalConCertificadoYContrasenia()
         {
             try
             {
@@ -366,79 +783,48 @@ namespace DigitalSignature
                 {
                     var dialogResult = frmUploadFiles.ShowDialog();
 
-                    if (dialogResult == DialogResult.OK)
-                    {
-                        var certificado = frmUploadFiles.Certificado;
-                        var password = frmUploadFiles.Password;
-
-                        var filas = ObtenerFilasSeleccionadas();
-
-                        if (filas.Count == 0)
-                        {
-                            logger.Warn("No hay filas con el checkbox marcado en la grilla.");
-                            MessageBox.Show("Por favor, seleccione al menos un documento marcando su casilla.",
-                                "Información", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                        }
-
-                        int firmados = 0;
-
-                        foreach (var fila in filas)
-                        {
-                            string tocId = fila.Cells["id"]?.Value?.ToString() ?? string.Empty;
-                            string fullPath = fila.Cells["colFullPath"]?.Value?.ToString() ?? string.Empty;
-                            string signedFullPath = fila.Cells["colSignedFullPath"]?.Value?.ToString() ?? string.Empty;
-
-                            string error = null;
-                            string resultadoFirmaDigital = string.Empty;
-
-                            try
-                            {
-                                resultadoFirmaDigital = GenerarFirmaDigitalConCertificadoYContrasenia(fullPath, signedFullPath, certificado, password);
-
-                                firmados++;
-
-                                if (string.IsNullOrEmpty(resultadoFirmaDigital))
-                                {
-                                    error = "No se encontró la clave privada en el certificado.";
-                                    MessageBox.Show($"Error: {error}", "Resultado", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                                    await RegistrarResultadoAsync(tocId, signedFullPath, resultadoFirmaDigital, error);
-                                    return;
-                                }
-                            }
-                            catch (Exception ex)
-                            {
-                                logger.Error(ex, $"Error al firmar el documento {tocId} con PFX.");
-                                error = "No se encontró la clave privada en el certificado.";
-                                MessageBox.Show($"Error: {error}", "Resultado", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                                return;
-                            }
-
-                            await RegistrarResultadoAsync(tocId, signedFullPath, resultadoFirmaDigital, error);
-                        }
-
-                        CargarGrilla();
-
-                        logger.Info($"Documentos firmados con PFX: {firmados} de {filas.Count}.");
-
-                        MessageBox.Show(
-                                        $"Documentos firmados: {firmados} de {filas.Count}.",
-                                        "Resultado", MessageBoxButtons.OK,
-                                        firmados == filas.Count ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
-                    }
-                    else
+                    if (dialogResult != DialogResult.OK)
                     {
                         logger.Info("El usuario canceló la selección de archivos en FrmUploadFiles.");
+                        return false;
                     }
+
+                    var certificado = frmUploadFiles.Certificado;
+                    var password = frmUploadFiles.Password;
+
+                    if (!ConfirmarVigenciaCertificadoArchivo(certificado, password))
+                        return false;
+
+                    var filas = ObtenerFilasSeleccionadas();
+
+                    if (filas.Count == 0)
+                    {
+                        logger.Warn("No hay filas con el checkbox marcado en la grilla.");
+                        MessageBox.Show("Por favor, seleccione al menos un documento marcando su casilla.",
+                            TituloApp, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        return false;
+                    }
+
+                    ResultadoLote lote = await FirmarLoteAsync(
+                        "PFX", filas,
+                        (ruta, destino) => GenerarFirmaDigitalConCertificadoYContrasenia(ruta, destino, certificado, password),
+                        _huellaCertificadoArchivo, false);
+
+                    CargarGrilla();
+                    MostrarResumenLote(lote, filas.Count);
+
+                    return lote.Firmados > 0;
                 }
             }
             catch (Exception ex)
             {
                 logger.Error(ex, "Ocurrió una excepción al procesar la firma digital.");
-                MessageBox.Show("Error al procesar la firma digital:\n\n" + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show("Error al procesar la firma digital:\n\n" + ex.Message, TituloApp, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return false;
             }
         }
 
-        private string GenerarFirmaDigitalConCertificadoYContrasenia(string fullPath, string signedFullPath, string certificate, string password)
+        internal string GenerarFirmaDigitalConCertificadoYContrasenia(string fullPath, string signedFullPath, string certificate, string password)
         {
             try
             {
@@ -513,7 +899,7 @@ namespace DigitalSignature
             {
                 logger.Warn("No hay filas con el checkbox marcado en la grilla.");
                 MessageBox.Show("Por favor, seleccione al menos un documento marcando su casilla.",
-                    "Información", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    TituloApp, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return false;
             }
 
@@ -522,106 +908,113 @@ namespace DigitalSignature
             if (cert == null)
                 return false; // sin certificado o el usuario canceló
 
-            int firmados = 0;
-
-            foreach (var row in filas)
-            {
-                string tocId = row.Cells["id"]?.Value?.ToString() ?? string.Empty;
-                string fullPath = row.Cells["colFullPath"]?.Value?.ToString() ?? string.Empty;
-                string signedFullPath = row.Cells["colSignedFullPath"]?.Value?.ToString() ?? string.Empty;
-
-                string resultado = null;
-                string error = null;
-
-                try
-                {
-                    resultado = FirmaTokenUSB(fullPath, signedFullPath, cert);
-                    firmados++;
-                }
-                catch (Exception ex)
-                {
-                    logger.Error(ex, $"Error al firmar el documento {tocId} con token.");
-                    error = ex.Message;
-                    await RegistrarResultadoAsync(tocId, signedFullPath, resultado, error);
-                    return false;
-                }
-
-                await RegistrarResultadoAsync(tocId, signedFullPath, resultado, error);
-            }
+            ResultadoLote lote = await FirmarLoteAsync(
+                "token", filas,
+                (ruta, destino) => FirmaTokenUSB(ruta, destino, cert),
+                cert.Thumbprint, true);
 
             CargarGrilla(); // una sola vez, al terminar
+            MostrarResumenLote(lote, filas.Count);
 
-            MessageBox.Show($"Documentos firmados: {firmados} de {filas.Count}.",
-                "Resultado", MessageBoxButtons.OK,
-                firmados == filas.Count ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
-
-            return true;
+            return lote.Firmados > 0;
         }
 
         /// <summary>
-        /// Muestra solo los certificados disponibles para firma y valida el acceso
-        /// a la clave privada (aquí el driver puede pedir el PIN).
-        /// Devuelve null si no hay certificados o el usuario cancela.
+        /// Muestra los certificados del token (nunca elige uno automáticamente), pide
+        /// confirmar si el elegido no está vigente y comprueba el acceso a la clave, momento
+        /// en que Windows solicita el PIN. Devuelve null si no hay certificados de token, si el
+        /// usuario cancela o si no se puede acceder a la clave; en esos casos no se firma nada.
         /// </summary>
         private X509Certificate2 SeleccionarCertificadoToken()
         {
-            using (X509Store store = new X509Store(StoreName.My, StoreLocation.CurrentUser))
+            int conClave;
+            int descartados;
+            List<string> proveedoresDescartados;
+            List<CertificadoToken> disponibles = CertificadosFirma.ListarCertificadosToken(out conClave, out descartados, out proveedoresDescartados);
+
+            logger.Info($"Modo token USB: certificados con clave en el almacén: {conClave}; del token: {disponibles.Count}; descartados por no ser del token: {descartados}.");
+            Pantalla("Token: " + disponibles.Count + " certificado(s) del token; " + descartados + " de software descartado(s).");
+
+            if (proveedoresDescartados.Count > 0)
+                logger.Info("Modo token USB: proveedores de clave de los certificados descartados: " + string.Join("; ", proveedoresDescartados) + ".");
+
+            if (disponibles.Count == 0)
             {
-                store.Open(OpenFlags.ReadOnly);
-                 
-                var disponibles = new X509Certificate2Collection();
-
-                foreach (X509Certificate2 c in store.Certificates)
-                {
-                    if (EsCertificadoDisponibleParaFirma(c))
-                        disponibles.Add(c);
-                }
-
-                if (disponibles.Count == 0)
-                {
-                    MessageBox.Show(
-                        "No hay certificados disponibles para firma.\n\n" +
-                        "Verifique que el token esté conectado, que el certificado\n" +
-                        "no esté vencido y que tenga clave privada.");
-                    return null;
-                }
-
-                X509Certificate2 cert;
-
-                if (disponibles.Count == 1)
-                {
-                    cert = disponibles[0];
-                }
-                else
-                {
-                    var col = X509Certificate2UI.SelectFromCollection(
-                        disponibles, "Certificados", "Seleccione el certificado",
-                        X509SelectionFlag.SingleSelection);
-
-                    cert = col.Count > 0 ? col[0] : null;
-                }
-
-                if (cert == null)
-                    return null;
-
-                using (RSA rsa = cert.GetRSAPrivateKey())
-                {
-                    if (rsa == null)
-                    {
-                        MessageBox.Show("No se pudo obtener la clave privada.");
-                        return null;
-                    }
-                }
-
-                return cert;
+                Pantalla("No se encontró ningún certificado del token.");
+                MessageBox.Show(
+                    "No se encontró ningún certificado del token.\n\n" +
+                    "Conecte el token, verifique que el software del token (CryptoIDE) esté instalado\n" +
+                    "y vuelva a intentarlo. Los certificados instalados en el equipo no se usan en este modo.",
+                    TituloApp, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return null;
             }
+
+            CertificadoToken elegido;
+            using (var frm = new FrmSeleccionCertificado(disponibles))
+            {
+                if (frm.ShowDialog(this) != DialogResult.OK || frm.Seleccionado == null)
+                {
+                    logger.Info("Modo token USB: el usuario canceló la selección del certificado.");
+                    Pantalla("Selección de certificado cancelada.");
+                    return null;
+                }
+                elegido = frm.Seleccionado;
+            }
+
+            X509Certificate2 cert = elegido.Certificado;
+            logger.Info($"Modo token USB: certificado elegido, huella {cert.Thumbprint}, estado {elegido.Estado}.");
+            Pantalla("Certificado elegido; estado: " + elegido.Estado + ".");
+
+            if (!elegido.Vigente)
+            {
+                var respuesta = MessageBox.Show(
+                    "El certificado seleccionado está en estado: " + elegido.Estado + ".\n" +
+                    "Vigencia: del " + cert.NotBefore.ToString("dd/MM/yyyy") + " al " + cert.NotAfter.ToString("dd/MM/yyyy") + ".\n\n" +
+                    "Una firma hecha con un certificado no vigente puede no ser válida al verificarla.\n\n" +
+                    "¿Desea firmar de todos modos?",
+                    TituloApp, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+
+                if (respuesta != DialogResult.Yes)
+                {
+                    logger.Info($"Modo token USB: el usuario NO aceptó firmar con un certificado {elegido.Estado}; huella {cert.Thumbprint}.");
+                    Pantalla("No se aceptó firmar con un certificado " + elegido.Estado + ". No se firmó nada.");
+                    return null;
+                }
+
+                logger.Info($"Modo token USB: el usuario aceptó firmar con un certificado {elegido.Estado}; huella {cert.Thumbprint}.");
+                Pantalla("Se aceptó firmar con un certificado " + elegido.Estado + ".");
+            }
+
+            var cronometroPin = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                // Aquí Windows solicita el PIN del token (si no está en memoria).
+                CertificadosFirma.ProbarAccesoAClave(cert);
+                cronometroPin.Stop();
+                logger.Info($"Modo token USB: acceso a la clave correcto en {cronometroPin.ElapsedMilliseconds} ms (incluye el PIN, si se solicitó); huella {cert.Thumbprint}.");
+                Pantalla("Acceso a la clave del token correcto.");
+            }
+            catch (CryptographicException ex)
+            {
+                cronometroPin.Stop();
+                logger.Warn(ex, $"Modo token USB: no se pudo acceder a la clave del certificado tras {cronometroPin.ElapsedMilliseconds} ms (PIN cancelado o incorrecto); huella {cert.Thumbprint}.");
+                Pantalla("No se pudo acceder a la clave del token (PIN cancelado o incorrecto). No se firmó nada.");
+                MessageBox.Show(
+                    "No se pudo acceder a la clave del token.\n\n" +
+                    "Verifique el PIN y que el token siga conectado. No se firmó ningún documento.\n\n" +
+                    "Atención: si el PIN fue incorrecto, tenga cuidado. Demasiados intentos fallidos pueden bloquear el token.",
+                    TituloApp, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return null;
+            }
+
+            return cert;
         }
 
         /// <summary>
         /// Firma un PDF con el certificado indicado. Devuelve el JSON con los datos
         /// del certificado, o lanza una excepción si algo falla.
         /// </summary>
-        private string FirmaTokenUSB(string rutaOrigen, string rutaDestino, X509Certificate2 cert)
+        internal string FirmaTokenUSB(string rutaOrigen, string rutaDestino, X509Certificate2 cert)
         {
             
 
@@ -655,44 +1048,100 @@ namespace DigitalSignature
             return ConstruirResultadoFirma(cert);
         }
 
-        private static bool EsCertificadoDisponibleParaFirma(X509Certificate2 c)
-        {
-            try
-            {
-                // 1. Vigencia
-                DateTime ahora = DateTime.Now;
-                if (ahora < c.NotBefore || ahora > c.NotAfter)
-                    return false;
-
-                // 2. Clave privada (no solicita PIN)
-                if (!c.HasPrivateKey)
-                    return false;
-
-                // 3. Uso de clave: debe permitir firma digital o no repudio
-                foreach (X509Extension ext in c.Extensions)
-                {
-                    var ku = ext as X509KeyUsageExtension;
-                    if (ku != null)
-                    {
-                        bool puedeFirmar =
-                            (ku.KeyUsages & X509KeyUsageFlags.DigitalSignature) != 0 ||
-                            (ku.KeyUsages & X509KeyUsageFlags.NonRepudiation) != 0;
-
-                        if (!puedeFirmar)
-                            return false;
-                    }
-                }
-
-                return true;
-            }
-            catch
-            {
-                return false;
-            }
-        }
         #endregion
 
         #region ProcesarArchivoPFXConContrasenia
+
+        /// <summary>
+        /// Describe un archivo para el log sin exponer su ruta: SHA-256 y tamaño.
+        /// </summary>
+        internal static string DescribirArchivo(string ruta)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(ruta) || !File.Exists(ruta))
+                    return "no disponible";
+
+                using (SHA256 sha256 = SHA256.Create())
+                using (FileStream fs = new FileStream(ruta, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    string hash = BitConverter.ToString(sha256.ComputeHash(fs)).Replace("-", "");
+                    return "SHA-256 " + hash + ", " + fs.Length + " bytes";
+                }
+            }
+            catch (Exception ex)
+            {
+                return "no se pudo leer (" + ex.GetType().Name + ")";
+            }
+        }
+
+        /// <summary>
+        /// Comprueba la vigencia y el uso de clave del certificado del archivo antes de firmar.
+        /// Si no está vigente, avisa con la fecha y pide confirmar. Devuelve false si el usuario
+        /// decide no firmar. Si no se puede leer el archivo, devuelve true: lo informa el flujo existente.
+        /// </summary>
+        internal bool ConfirmarVigenciaCertificadoArchivo(string certificado, string password)
+        {
+            string estado;
+            DateTime desde;
+            DateTime hasta;
+            bool sinUsoFirma = false;
+            _huellaCertificadoArchivo = "no disponible";
+
+            try
+            {
+                Pkcs12Store store = new Pkcs12StoreBuilder().Build();
+                using (Stream stream = new FileStream(certificado, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    store.Load(stream, password.ToCharArray());
+                }
+
+                string alias = store.Aliases.Cast<string>().FirstOrDefault(a => store.IsKeyEntry(a));
+                if (alias == null)
+                    return true;
+
+                Org.BouncyCastle.X509.X509Certificate bc = store.GetCertificate(alias).Certificate;
+                _huellaCertificadoArchivo = CertificadosFirma.HuellaDe(bc.GetEncoded());
+                desde = bc.NotBefore.ToLocalTime();
+                hasta = bc.NotAfter.ToLocalTime();
+                estado = CertificadosFirma.EstadoVigencia(desde, hasta);
+
+                bool[] uso = bc.GetKeyUsage();
+                if (uso != null)
+                    sinUsoFirma = !(uso[0] || uso[1]);
+            }
+            catch (Exception ex)
+            {
+                logger.Warn("Modo archivo PFX: no se pudo comprobar la vigencia del certificado: " + ex.Message);
+                return true;
+            }
+
+            logger.Info("Modo archivo PFX: certificado " + estado + (sinUsoFirma ? " (sin uso de firma)" : "") + "; huella " + _huellaCertificadoArchivo + ".");
+
+            if (estado == CertificadosFirma.EstadoVigente && !sinUsoFirma)
+                return true;
+
+            string motivo = estado != CertificadosFirma.EstadoVigente
+                ? "El certificado está en estado: " + estado + ".\nVigencia: del " + desde.ToString("dd/MM/yyyy") + " al " + hasta.ToString("dd/MM/yyyy") + ".\n\n"
+                : "El certificado no tiene el uso de clave de firma digital.\n\n";
+
+            var respuesta = MessageBox.Show(
+                motivo +
+                "Una firma hecha con este certificado puede no ser válida al verificarla.\n\n" +
+                "¿Desea firmar de todos modos?",
+                TituloApp, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+
+            if (respuesta != DialogResult.Yes)
+            {
+                logger.Info("Modo archivo PFX: el usuario NO aceptó firmar con el certificado " + estado + "; huella " + _huellaCertificadoArchivo + ".");
+                Pantalla("No se aceptó firmar con el certificado " + estado + ". No se firmó nada.");
+                return false;
+            }
+
+            logger.Info("Modo archivo PFX: el usuario aceptó firmar con el certificado " + estado + (sinUsoFirma ? " (sin uso de firma)" : "") + "; huella " + _huellaCertificadoArchivo + ".");
+            Pantalla("Se aceptó firmar con un certificado " + estado + ".");
+            return true;
+        }
 
         /// <summary>
         /// Firma un PDF con un archivo PFX. Devuelve el JSON con los datos del certificado,
@@ -915,6 +1364,7 @@ namespace DigitalSignature
 
             var dto = new UpdateSignatureDocumentDto
             {
+                RequestId = _requestId,
                 SignedFileName = Path.GetFileName(signedFullPath),
                 SignedFullPath = signedFullPath,
                 Status = ok ? "SIGNING" : "ERROR",
@@ -938,7 +1388,10 @@ namespace DigitalSignature
             var response = await ActualizarDocumentoFirmadoAsync(Convert.ToInt32(tocId), dto);
 
             if (!response.Success)
+            {
                 logger.Warn($"La API rechazó la actualización del doc {tocId}: {response.StatusCode} - {response.Message}");
+                Pantalla("Documento " + tocId + ": la API rechazó el registro (" + response.StatusCode + ").");
+            }
             else
                 logger.Info($"Actualización exitosa del doc {tocId}: {response.StatusCode} - {response.Message}");
         }
@@ -989,6 +1442,7 @@ namespace DigitalSignature
 
         public class UpdateSignatureDocumentDto
         {
+            public Guid RequestId { get; set; }
             public string SignedFileName { get; set; }
             public string SignedFullPath { get; set; }
             public string Status { get; set; }
@@ -1024,6 +1478,7 @@ namespace DigitalSignature
 
             dgvDocumentos.InvalidateCell(0, -1);
             dgvDocumentos.Refresh();
+            ActualizarSeleccion();
         }
     }
 }
