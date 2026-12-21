@@ -134,7 +134,14 @@
     <Compile Include="Component1.Designer.cs">
       <DependentUpon>Component1.cs</DependentUpon>
     </Compile>
+    <Compile Include="CertificadosFirma.cs" />
     <Compile Include="Firma.cs" />
+    <Compile Include="FrmSeleccionCertificado.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="FrmDiagnosticoFirma.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="FrmDigitalSignature.cs">
       <SubType>Form</SubType>
     </Compile>
